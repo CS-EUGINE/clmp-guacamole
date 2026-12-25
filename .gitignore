@@ -1,0 +1,13 @@
+.env
+app/certs/*
+!app/certs/.gitkeep
+*.key
+*.pem
+*.pfx
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfstate.d/
+*.tfvars
+*.tfplan
+crash.log

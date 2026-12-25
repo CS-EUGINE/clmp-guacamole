@@ -1,0 +1,78 @@
+name: clmp-guacamole
+
+services:
+  # One-shot: writes the schema shipped in the Guacamole image where MySQL
+  # will load it. MySQL only reads it when its data volume is empty.
+  schema:
+    image: guacamole/guacamole:1.6.0
+    user: root
+    entrypoint: ["/bin/bash", "/db/init-schema.sh"]
+    environment:
+      GUACADMIN_PASSWORD: ${GUACADMIN_PASSWORD:?set in .env}
+    volumes:
+      - ./db:/db:ro
+      - schema:/init
+
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    depends_on:
+      schema:
+        condition: service_completed_successfully
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set in .env}
+      MYSQL_DATABASE: guacamole_db
+      MYSQL_USER: guacamole_user
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set in .env}
+    ports:
+      - "${MYSQL_BIND:-127.0.0.1}:3306:3306"
+    volumes:
+      - schema:/docker-entrypoint-initdb.d:ro
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      # TCP, so the socket-only server used during initialisation does not count.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  guacd:
+    image: guacamole/guacd:1.6.0
+    restart: unless-stopped
+
+  guacamole:
+    image: guacamole/guacamole:1.6.0
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      guacd:
+        condition: service_started
+    environment:
+      GUACD_HOSTNAME: guacd
+      MYSQL_HOSTNAME: mysql
+      MYSQL_DATABASE: guacamole_db
+      MYSQL_USERNAME: guacamole_user
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set in .env}
+      # Use the client address from nginx, so failed logins ban the client
+      # and not the proxy.
+      REMOTE_IP_VALVE_ENABLED: "true"
+    volumes:
+      - ./extensions:/etc/guacamole/extensions:ro
+
+  nginx:
+    image: nginx:1.30
+    restart: unless-stopped
+    depends_on:
+      - guacamole
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx:/etc/nginx/conf.d:ro
+      - ./certs:/etc/nginx/certs:ro
+
+volumes:
+  schema:
+  mysql-data:
